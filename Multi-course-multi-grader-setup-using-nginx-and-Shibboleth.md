@@ -1,4 +1,4 @@
-# Multi-course / multi-grader setup with JupyterHub, nginx and Shibboleth
+# Kick-off
 
 Sources:
 * [jhub_shibboleth_auth](https://github.com/gesiscss/jhub_shibboleth_auth)
@@ -13,7 +13,7 @@ Pre-requisites:
 * (debian buster) linux distro on server with
 * `docker`, `docker-compose` pkgs.
 
-## Setup nginx / shibboleth / JupyterHub
+# Setup nginx / shibboleth / JupyterHub
 
 Get docker images:
 ```
@@ -25,6 +25,8 @@ Create directories for docker-compose:
 mkdir -p /var/lib/docker-jhub/{nginx,jupyterhub}
 cd /var/lib/docker-jhub
 ```
+
+## Nginx and Shibboleth configuration
 
 Get and patch [nginx.conf](https://github.com/nginx-shib/nginx-http-shibboleth/blob/master/CONFIG.rst#configure-nginx)
 ```
@@ -50,7 +52,9 @@ docker-compose up -d
 #tail -f /var/log/jhub-nginx.log
 ```
 
-Upgrade packages in jupyterhub container:
+## Upgrade packages
+
+Execute commands in jupyterhub container:
 ```
 docker-compose exec jhub bash
 apt update
@@ -59,6 +63,8 @@ apt install mc nano less # etc.
 chmod o-rx /home # it is worth denying access to list /home
 exit
 ```
+
+## Basic JupyterHub configuration
 
 Generate basic `jupyterhub_config.py`:
 ```
@@ -97,7 +103,7 @@ Now, restart `jhub` container and you can try to login with Shibboleth authentic
 docker-compose restart jhub
 ```
 
-## Nbgrader setup
+# Nbgrader setup
 
 Install `nbgrader` in editable mode (if the source is needed to be patched):
 ```
@@ -135,7 +141,7 @@ EOF
 exit # from docker container
 ```
 
-### Create and setup courses
+## Create and setup courses
 
 TO DO:
 * modify `jupyterhub_config.py`
@@ -144,7 +150,7 @@ TO DO:
 * setup grader directories
 * ...
 
-### Create and setup tutors (instructors)
+## Create and setup tutors (instructors)
 
 TO DO:
 * `adduser ...`
@@ -153,7 +159,7 @@ TO DO:
 * chmod directories
 * ...
 
-### Create and setup students
+## Create and setup students
 
 TO DO:
 * `adduser ...`
