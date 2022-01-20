@@ -28,11 +28,67 @@ cd /var/lib/docker-jhub
 
 ## Nginx and Shibboleth configuration
 
-Get and patch [nginx.conf](https://github.com/nginx-shib/nginx-http-shibboleth/blob/master/CONFIG.rst#configure-nginx)
+Patched [nginx/nginx_shibboleth.conf](https://github.com/nginx-shib/nginx-http-shibboleth/blob/master/CONFIG.rst#configure-nginx):
 ```
-patch nginx/nginx_shibboleth.conf <<EOF
-...(!!!TO DO!!!)
-EOF
+map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+}
+
+server {
+    listen 443 ssl; # Shibboleth requires 443 or 8443
+    server_name FQDN.YOUR.SERV.ER
+
+    ssl_certificate     /etc/letsencrypt/live/FQDN.YOUR.SERV.ER/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/FQDN.YOUR.SERV.ER/privkey.pem;
+
+    #FastCGI authorizer for Auth Request module
+    location = /shibauthorizer {
+        internal;
+        include fastcgi_params;
+        fastcgi_pass unix:/var/run/shibboleth/shibauthorizer.sock;
+    }
+
+    #FastCGI responder
+    location /Shibboleth.sso {
+        include fastcgi_params;
+        fastcgi_pass unix:/var/run/shibboleth/shibresponder.sock;
+    }
+
+    #Resources for the Shibboleth error pages. This can be customised.
+    location /shibboleth-sp {
+        alias /usr/share/shibboleth/;
+    }
+
+    underscores_in_headers on;
+
+    #A secured location, but only a specific sub-path causes Shibboleth
+    #authentication.
+    location / {
+        proxy_pass https://jhub:8000;
+	proxy_http_version 1.1;
+	proxy_set_header Upgrade $http_upgrade;
+	proxy_set_header Connection $connection_upgrade;
+	proxy_set_header Host $host; # or $http_host if port is to be proxied?
+	proxy_set_header Origin "";  # ???
+
+        location = /hub/login { # edit shibboleth2.xml accordingly to this...
+            include shib_clear_headers;
+            #Add your attributes here. They get introduced as headers
+            #by the FastCGI authorizer so we must prevent spoofing.
+            more_clear_input_headers 'displayName' 'email' 'persistent-id';
+            # check further attributes and their capitalization which
+            # can be extracted from the header obtained from your IDp:
+            #more_clear_input_headers
+            #    'Mail' 'Givenname' 'Eppn' 'Displayname' 'Affiliation' 'Sn' 'Ou'
+            #    'Persistent-Id' 'Shib-Session-Id' 'Auth_type' 'Remote_user';
+
+             shib_request /shibauthorizer;
+             shib_request_use_headers on;
+             proxy_pass https://jhub:8000;
+         }
+     }
+}
 ```
 
 Populate `nginx/shibboleth_conf` (it is another story) and edit `shibboleth2.xml`, `attribute-map.xml`, etc.
@@ -40,7 +96,83 @@ Populate `nginx/shibboleth_conf` (it is another story) and edit `shibboleth2.xml
 Get and patch [docker-compose.yaml](https://github.com/gesiscss/jhub_shibboleth_auth/blob/master/docker/shibboleth/example-docker-compose.yaml)
 ```
 patch docker-compose.yaml <<EOF
-...(!!!TO DO!!!)
+--- example-docker-compose.yaml	2022-01-20 22:30:25.795316503 +0100
++++ docker-compose.yaml	2022-01-20 22:30:40.019305291 +0100
+@@ -3,8 +3,8 @@
+ services:
+ 
+     jhub:
+-        image: gesiscss/jupyterhub-jsa:v0.8.1
+-        deploy:
++        image: jupyterhub/jupyterhub
++        deploy: # considered only with `docker stack deploy`
+           replicas: 1
+           restart_policy:
+               condition: on-failure
+@@ -12,19 +12,21 @@
+               limits:
+                   cpus: "0.2"
+                   memory: 512M
+-        volumes:
+-            - path/to/jupyterhub_config.py:/srv/jupyterhub/jupyterhub_config.py
+         restart: always
++        volumes:
++            - /var/lib/docker-jhub/jupyterhub:/srv/jupyterhub
++            - /etc/letsencrypt:/etc/letsencrypt
++            - JHUB_HOME:/home
+         expose:
+             - "8000"
+         networks:
+-            - webnet
++            - jhub-net
+ 
+-    nginx-shibboleth:
++    nginx-shib:
+         depends_on:
+             - jhub
+         image: gesiscss/nginx-shibboleth:v0.2.2
+-        deploy:
++        deploy: # considered only with `docker stack deploy`
+           replicas: 1
+           restart_policy:
+               condition: on-failure
+@@ -34,33 +36,18 @@
+                   memory: 512M
+         volumes:
+             # add Shibboleth configuration
+-            - path/to/shibboleth:/etc/shibboleth
++            - /var/lib/docker-jhub/nginx/shibboleth_conf:/etc/shibboleth
+             # add nginx configuration
+-            - path/to/shibboleth_nginx.conf:/etc/nginx/conf.d/shibboleth_nginx.conf
+-            # below here depends on your project requirements
+-            # if you want to use shibboleth eds
+-            - path/to/embedded_discovery_service:/home/shibboleth/embedded_discovery_service
++            - /var/lib/docker-jhub/nginx/nginx_shibboleth.conf:/etc/nginx/conf.d/nginx_shibboleth.conf
+             # if you want to use letsencrypt to enable https
+             - /etc/letsencrypt:/etc/letsencrypt
+             - /etc/ssl:/etc/ssl
+         ports:
+-            - "80:80"
+             - "443:443"
+         restart: always
+         command: /usr/bin/supervisord --nodaemon --configuration /etc/supervisor/supervisord.conf
+         networks:
+-            - webnet
+-    visualizer:
+-        image: dockersamples/visualizer:stable
+-        ports:
+-          - "8080:8080"
+-        volumes:
+-          - "/var/run/docker.sock:/var/run/docker.sock"
+-        deploy:
+-          placement:
+-            constraints: [node.role == manager]
+-        networks:
+-          - webnet
++            - jhub-net
+ networks:
+-  webnet:
++    jhub-net:
 EOF
 ```
 
@@ -143,26 +275,181 @@ exit # from docker container
 
 ## Create and setup courses
 
-TO DO:
-* modify `jupyterhub_config.py`
-* `adduser ...`
-* enable/disable nbgrader modules
-* setup grader directories
-* ...
+Add service with necessary role privileges to `jupyterhub_config.py`:
+```
+jhub_api_token = 'output of `openssl rand -hex 32`'
+c.JupyterHub.services = [
+    { 'name': 'service-admin',
+      'api_token': jhub_api_token
+    },
+]
+# spawner needs JHUB_API_TOKEN for querying students' groups
+# "required to run the exchange features of nbgrader"
+c.Spawner.environment = {
+    'JHUB_API_TOKEN': jhub_api_token,
+}
+c.JupyterHub.load_roles = [
+    { # this is for auth API
+        'name': 'formgrade-role',
+        'scopes': [ 'read:users:groups', 'list:services', 'groups', 'admin:users' ],
+        'services': [ 'service-admin' ]
+    }
+]
+c.JupyterHub.load_groups = {
+# populate with formgrade-* and nbgrader-* groups (see make courses below)
+}
+```
+
+Add this to `jupyterhub/Makefile`:
+```
+grader-%:
+	adduser -q --gecos "" --disabled-password $@
+	@c_id=`echo $* |tr [a-z] [A-Z]`; \
+	cdir="$$(grep $@ /etc/passwd |cut -f6 -d:)/BMEGEMM-$$c_id"; \
+	nbconf="c=get_config\(\)\|\
+c.CourseDirectory.root = \'$$cdir\'\|\
+c.CourseDirectory.course_id = \'$$c_id\'";\
+	su - $@ -c "if ! [ -e .jupyter ]; then mkdir .jupyter; fi; \
+echo $$nbconf |tr '|' '\n' >.jupyter/nbgrader_config.py; \
+nbgrader quickstart $$cdir && rm -rf $$cdir/source/ps1; \
+sed -ri '/course_id/s/^/#/' $$cdir/nbgrader_config.py"
+	su - $@ -c "jupyter-nbextension enable formgrader/main --user --section=tree"
+	su - $@ -c "jupyter-serverextension enable nbgrader.server_extensions.formgrader --user"
+	echo "Check this, too: jupyter-nbextension enable create_assignment/main --user"
+	su - $@ -c "jupyter-nbextension disable assignment_list/main --user --section=tree"
+	su - $@ -c "jupyter-serverextension disable nbgrader.server_extensions.assignment_list --user"
+
+gr-%: grader-%
+	@c_id=`echo $* |tr [a-z] [A-Z]`; \
+	echo -e "Add this snippet to the appropriate sections in jupyterhub_config.py (replace UNIQUE_PORT!):\\n\
+--- 8< ---\\n\
+#c.JupyterHub.service = [\\n\
+    { 'name': '$$c_id',\\n\
+      'url': 'http://127.0.0.1:UNIQUE_PORT',\\n\
+      'command': [\\n\
+        'jupyterhub-singleuser',\\n\
+        '--group=formgrade-$$c_id',\\n\
+        '--debug'\\n\
+      ],\\n\
+      'environment': { 'JHUB_API_TOKEN': jhub_api_token },\\n\
+      'user': '$<',\\n\
+      'cwd': '/home/$<',\\n\
+      #'api_token': '$$(openssl rand -hex 16)'\\n\
+    }\\n\
+#]\\n\
+#c.JupyterHub.load_groups = {\\n\
+    'formgrade-$$c_id': [ '$<' ],\\n\
+    'nbgrader-$$c_id': []\\n\
+#}\\n\
+--- >8 ---"
+```
+
+Now, execute the command
+```
+docker-compose exec jhub make gr-NEW_COURSE_ID
+```
+and patch `jupyterhub_config.py` as suggested.
+
 
 ## Create and setup tutors (instructors)
 
-TO DO:
-* `adduser ...`
-* enable/disable nbgrader modules
-* add tutors to the corresponding formgrade groups of their courses
-* chmod directories
-* ...
+Assuming a TAB separated `tutor_ids.txt` file with first column as id and the second one as the list of COURSE_IDs which the tutor of the given id should be member of, run this script or add similar lines to a `Makefile`:
+```
+docker-compose exec jhub bash
+for id in `cut -f1 tutor_ids.txt |tr [A-Z] [a-z]`; do
+    adduser -q --gecos "" --firstuid 2000 --firstgid 2000 --disabled-password $id
+    su - $id -c "chmod o-rx ."
+    su - $id -c "jupyter-nbextension enable course_list/main --user --section=tree"
+    su - $id -c "jupyter-serverextension enable nbgrader.server_extensions.course_list --user"
+done
+python3 api_request.py users add `cut -f1 tutor_ids.txt`
+# see api_request.py below...
+```
+
+After generating a reverse map from `tutor_ids.txt` as `course_graders.txt` with first column as COURSE_ID and second column as the list of graders of that course, the courses can be populated with their graders:
+```
+cat course_graders.txt |while read COURSE_ID GRADER_LIST; do
+    python3 api_request.py groups add formgrade-${COURSE_ID} ${GRADER_LIST}`
+done
+exit
+```
+
+The `jupyterhub/api_request.py` for user / group management from command line:
+```
+import sys
+
+def query( q, m="GET", d="" ):
+  api_url = 'http://127.0.0.1:8081/hub/api'
+  url = api_url + q
+  h = { 'accept': 'application/json',
+	'Authorization': 'token YOUR_jhub_api_token_FROM_jupyterhub_config.py'
+  }
+  print( url + " %s:" % m )
+  if m == "GET":
+     return requests.get( url, headers=h )
+  elif m == "POST":
+     print(d)
+     return requests.post( url, headers=h, json=d )
+  elif m == "DELETE":
+     print(d)
+     return requests.delete( url, headers=h, json=d )
+
+input= sys.argv
+argc = len(input)
+
+if argc < 2:
+   print( "Usage: " + input[0] + " {users|groups} [add|remove] \$ug_list" )
+
+ug = input[1] # users or groups
+if argc == 2: # just listing the users / groups existing in jupyterhub
+   q = query( '/'+ug )
+   gu= 'groups'
+   if ug == gu: gu = 'users'
+   print(q.json())
+   for e in q.json():
+       print( "%s: " % e.get('name'), end="" )
+       print( e.get(gu) )
+elif input[2] == "add" or input[2] == "remove":
+   input.pop(0)
+   ug = input.pop(0)
+   gu= 'usernames'
+   if ug == 'groups': gu = 'users'
+   m = input.pop(0)
+   if m == "add": m = "POST"
+   else: m = "DELETE" # remove
+   if ug == 'groups':
+      name = input.pop(0)
+      # e.g. /groups/formgrade-${COURSE_ID}/users POST { 'users': ${TUTOR_IDS} }
+      q = query( '/'+ug+'/'+name+'/'+gu, m, { gu: input } )
+   elif ug == 'users' and m == 'POST':
+      # e.g. /users POST { 'usernames': ${TUTOR_IDS} }
+      q = query( '/'+ug, m, { gu: input } )
+   else:
+      print("Unknown combination!")
+   print( q.json() )
+else:
+   print("Unknown method!")
+```
 
 ## Create and setup students
 
-TO DO:
-* `adduser ...`
-* import students to the corresponding nbgrader groups of their courses
-* chmod directories
-* ...
+Assuming a `students.csv` in the form of (only the first column is necessary)
+
+| id | last_name | first_name | email | lms_user_id |
+|:--:|:---------:|:----------:|:-----:|:-----------:|
+
+Create students' jupyterhub accounts and register theirs IDs in jupyterhub database:
+```
+docker-compose exec jhub bash
+cut -f1 -d, students.csv |tr -d '"' |tr [A-Z] [a-z] |while read id; do
+    adduser -q --gecos "" --firstuid 3000 --firstgid 3000 --disabled-password $id
+    su - $id -c "chmod o-rx ."
+done
+python3 api_request.py users add `cut -f1 -d, tutor_ids.txt |tr -d '"'`
+```
+
+Now, if `students.csv` contains students of a course of certain COURSE_ID only, they can be imported:
+```
+su - grader-COURSE_ID -c "nbgrader db student import students.csv"
+exit
+```
