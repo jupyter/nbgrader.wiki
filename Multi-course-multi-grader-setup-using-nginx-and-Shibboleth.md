@@ -254,7 +254,7 @@ for m in formgrader course_list; do
     jupyter-nbextension disable $m/main --system --section=tree
     jupyter-serverextension disable nbgrader.server_extensions.$m --system
 done
-# is this needed? (it is accessible from formgrader only...):
+# to disable nbgrader cell-toolbar for regular users (aka. students):
 jupyter-nbextension disable create_assignment/main --system
 #
 mkdir -p /srv/nbgrader/exchange
@@ -315,7 +315,7 @@ nbgrader quickstart $$cdir && rm -rf $$cdir/source/ps1; \
 sed -ri '/course_id/s/^/#/' $$cdir/nbgrader_config.py"
 	su - $@ -c "jupyter-nbextension enable formgrader/main --user --section=tree"
 	su - $@ -c "jupyter-serverextension enable nbgrader.server_extensions.formgrader --user"
-	echo "Check this, too: jupyter-nbextension enable create_assignment/main --user"
+	su - $@ -c "jupyter-nbextension enable create_assignment/main --user"
 	su - $@ -c "jupyter-nbextension disable assignment_list/main --user --section=tree"
 	su - $@ -c "jupyter-serverextension disable nbgrader.server_extensions.assignment_list --user"
 
@@ -361,6 +361,10 @@ for id in `cut -f1 tutor_ids.txt |tr [A-Z] [a-z]`; do
     su - $id -c "chmod o-rx ."
     su - $id -c "jupyter-nbextension enable course_list/main --user --section=tree"
     su - $id -c "jupyter-serverextension enable nbgrader.server_extensions.course_list --user"
+    # the following three lines are optional:
+    su - $id -c "jupyter-nbextension enable create_assignment/main --user"
+    su - $id -c "jupyter-nbextension disable assignment_list/main --user --section=tree"
+    su - $id -c "jupyter-serverextension disable nbgrader.server_extensions.assignment_list --user"
 done
 python3 api_request.py users add `cut -f1 tutor_ids.txt`
 # see api_request.py below...
