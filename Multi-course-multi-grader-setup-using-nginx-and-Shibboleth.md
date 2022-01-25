@@ -304,8 +304,9 @@ Add this to `jupyterhub/Makefile`:
 ```
 grader-%:
 	adduser -q --gecos "" --disabled-password $@
+	su - $@ -c "chmod go-rwx ."
 	@c_id=`echo $* |tr [a-z] [A-Z]`; \
-	cdir="$$(grep $@ /etc/passwd |cut -f6 -d:)/BMEGEMM-$$c_id"; \
+	cdir="$$(grep $@ /etc/passwd |cut -f6 -d:)/OPTIONAL_PREFIX-$$c_id"; \
 	nbconf="c=get_config\(\)\|\
 c.CourseDirectory.root = \'$$cdir\'\|\
 c.CourseDirectory.course_id = \'$$c_id\'";\
@@ -357,8 +358,8 @@ Assuming a TAB separated `tutor_ids.txt` file with first column as id and the se
 ```
 docker-compose exec jhub bash
 for id in `cut -f1 tutor_ids.txt |tr [A-Z] [a-z]`; do
-    adduser -q --gecos "" --firstuid 2000 --firstgid 2000 --disabled-password $id
-    su - $id -c "chmod o-rx ."
+    adduser -q --gecos "" --firstuid 2000 --gid 2000 --disabled-password $id
+    su - $id -c "chmod go-rwx ."
     su - $id -c "jupyter-nbextension enable course_list/main --user --section=tree"
     su - $id -c "jupyter-serverextension enable nbgrader.server_extensions.course_list --user"
     # the following three lines are optional:
@@ -437,7 +438,7 @@ else:
 
 ## Create and setup students
 
-Assuming a `students.csv` in the form of (only the first column is necessary)
+Assuming a `students.csv` in the form and with appropriate header (only the first column is necessary) as follows
 
 | id | last_name | first_name | email | lms_user_id |
 |:--:|:---------:|:----------:|:-----:|:-----------:|
@@ -445,11 +446,11 @@ Assuming a `students.csv` in the form of (only the first column is necessary)
 Create students' jupyterhub accounts and register theirs IDs in jupyterhub database:
 ```
 docker-compose exec jhub bash
-cut -f1 -d, students.csv |tr -d '"' |tr [A-Z] [a-z] |while read id; do
-    adduser -q --gecos "" --firstuid 3000 --firstgid 3000 --disabled-password $id
-    su - $id -c "chmod o-rx ."
+tail -n +2 students.csv |cut -f1 -d, |tr -d '"' |tr [A-Z] [a-z] |while read id; do
+    adduser -q --gecos "" --firstuid 3000 --gid 3000 --disabled-password $id
+    su - $id -c "chmod go-rwx ."
 done
-python3 api_request.py users add `cut -f1 -d, tutor_ids.txt |tr -d '"'`
+python3 api_request.py users add `tail -n +2 students.csv |cut -f1 -d, |tr -d '"'`
 ```
 
 Now, if `students.csv` contains students of a course of certain COURSE_ID only, they can be imported:
