@@ -237,7 +237,7 @@ docker-compose restart jhub
 
 # Nbgrader setup
 
-Install `nbgrader` in editable mode (if the source is needed to be patched):
+Install `nbgrader` in editable mode (if the source needs to be patched):
 ```
 docker-compose exec jhub bash
 apt install git
@@ -279,7 +279,7 @@ Add service with necessary role privileges to `jupyterhub_config.py`:
 ```
 jhub_api_token = 'output of `openssl rand -hex 32`'
 c.JupyterHub.services = [
-    { 'name': 'service-admin',
+    { 'name': 'formgrader-service',
       'api_token': jhub_api_token
     },
 ]
@@ -292,13 +292,14 @@ c.JupyterHub.load_roles = [
     { # this is for auth API
         'name': 'formgrade-role',
         'scopes': [ 'read:users:groups', 'list:services', 'groups', 'admin:users' ],
-        'services': [ 'service-admin' ]
+        'services': [ 'formgrader-admin' ]
     }
 ]
 c.JupyterHub.load_groups = {
 # populate with formgrade-* and nbgrader-* groups (see make courses below)
 }
 ```
+_Remark:_ 'admin:users' in scopes is needed only if command line API access (for administration of users and groups) uses the same API token. This can be a security issue, hence, creating a separate service / role / API_token is recommended for this purpose.
 
 Add this to `jupyterhub/Makefile`:
 ```
@@ -336,12 +337,18 @@ gr-%: grader-%
       'user': '$<',\\n\
       'cwd': '/home/$<',\\n\
       #'api_token': '$$(openssl rand -hex 16)'\\n\
-    }\\n\
+    },\\n\
 #]\\n\
 #c.JupyterHub.load_groups = {\\n\
     'formgrade-$$c_id': [ '$<' ],\\n\
-    'nbgrader-$$c_id': []\\n\
+    'nbgrader-$$c_id': [],\\n\
 #}\\n\
+#c.JupyterHub.load_roles = [\\n\
+    { 'name':   'roles-$*',\\n\
+      'scopes': [ 'access:services!service=$$c_id' ],\\n\
+      'groups': [ 'formgrade-$$c_id' ]\\n\
+    },\\n\
+#]\\n\
 --- >8 ---"
 ```
 
