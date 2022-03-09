@@ -466,3 +466,41 @@ Now, if `students.csv` contains students of a course of certain COURSE_ID only, 
 su - grader-COURSE_ID -c "nbgrader db student import students.csv"
 exit
 ```
+# Setup `jupyterhub-idle-culler` service
+
+Source: https://github.com/jupyterhub/jupyterhub-idle-culler
+
+Install:
+```
+docker-compose exec jhub pip install jupyterhub-idle-culler
+```
+
+Modify `jupyterhub_config.py`:
+```
+#c.JupyterHub.services = [
+#insert the following lines in this section (services):
+    { 'name': 'culler-service',
+      'command': [
+            'jupyterhub-idle-culler', '--timeout=21600', '--url=http://127.0.0.1:8081/hub/api'
+      ],
+      'api_token': 'output of `openssl rand -hex 16`, e.g.' # if wanted to use its role through API requests
+    },
+#...
+#]
+#c.JupyterHub.load_roles = [
+#insert the following lines in this section (load_roles):
+    {   'name':   'idle-culler-role',
+        'scopes': [
+            'list:users', 'read:users:activity',
+            'read:servers', 'delete:servers',
+            'read:users:groups', 'admin:users' # needed for api_request.py, e.g.
+        ],
+        'services': [ 'culler-service' ]
+    },
+    { # now, scopes of formgrade-role can be narrowed:
+        'name':     'formgrade-role',
+        'scopes':   [ 'read:users:groups', 'list:services', 'groups' ],
+        'services': [ 'formgrader-service' ]
+    },
+#]
+```
