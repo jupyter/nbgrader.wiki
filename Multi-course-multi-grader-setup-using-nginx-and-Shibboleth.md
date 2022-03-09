@@ -292,7 +292,7 @@ c.JupyterHub.load_roles = [
     { # this is for auth API
         'name': 'formgrade-role',
         'scopes': [ 'read:users:groups', 'list:services', 'groups', 'admin:users' ],
-        'services': [ 'formgrader-admin' ]
+        'services': [ 'formgrader-service' ]
     }
 ]
 c.JupyterHub.load_groups = {
@@ -344,7 +344,7 @@ gr-%: grader-%
     'nbgrader-$$c_id': [],\\n\
 #}\\n\
 #c.JupyterHub.load_roles = [\\n\
-    { 'name':   'roles-$*',\\n\
+    { 'name':   'role-$*',\\n\
       'scopes': [ 'access:services!service=$$c_id' ],\\n\
       'groups': [ 'formgrade-$$c_id' ]\\n\
     },\\n\
@@ -456,6 +456,7 @@ docker-compose exec jhub bash
 tail -n +2 students.csv |cut -f1 -d, |tr -d '"' |tr [A-Z] [a-z] |while read id; do
     adduser -q --gecos "" --firstuid 3000 --gid 3000 --disabled-password $id
     su - $id -c "chmod go-rwx ."
+    echo -n "."
 done
 python3 api_request.py users add `tail -n +2 students.csv |cut -f1 -d, |tr -d '"'`
 ```
