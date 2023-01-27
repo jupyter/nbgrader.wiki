@@ -4,14 +4,16 @@ Sources:
 * [jhub_shibboleth_auth](https://github.com/gesiscss/jhub_shibboleth_auth)
 * [jhub-shibboleth-user-authenticator](https://libraries.io/pypi/jhub-shibboleth-user-authenticator)
 * [Using nbgrader with JupyterHub](https://nbgrader.readthedocs.io/en/stable/configuration/jupyterhub_config.html)
+* Advanced setup for automated [nginx-proxy with separate containers](https://github.com/nginx-proxy/nginx-proxy#separate-containers)
 
 Pre-requisites:
-* properly DNS record for the JupyterHub server (replace string FQDN.YOUR.SERV.ER in the followings, accordingly)
+* properly registered DNS record for the JupyterHub server (replace string FQDN.YOUR.SERV.ER in the followings, accordingly)
 * available SSL port (443) - tried to use other ports, too, but no luck (Shibboleth requires 443 or 8443, AFAIK)
 * registered Shibboleth SP (if `jhub-shibboleth-user-authenticator` is going to be used)
 * SSL certificates, e.g. via Let's Encrypt
-* (debian buster) linux distro on server with
-* `docker`, `docker-compose` pkgs.
+* (debian _bullseye_) linux distro on server with
+* `docker.io`, `docker-compose` pkgs.<br>
+  (`jupyterhub/jupyterhub:3.1.0` image seems to require `docker.io` v20.10.5, which can be found in _bullseye_)
 
 # Setup nginx / shibboleth / JupyterHub
 
@@ -90,6 +92,22 @@ server {
      }
 }
 ```
+> **Advanced setup:**
+> 
+>     docker image pull jwilder/docker-gen
+>     mkdir -p /var/lib/docker-nginx/{conf.d,vhost.d}
+>     curl -s https://github.com/nginx-proxy/nginx-proxy/commits/main/nginx.tmpl >/var/lib/docker-nginx/nginx.tmpl
+> 
+> split `nginx_shibboleth.conf`:
+> * rows from `location = /shibauthorizer` to `underscore_in_headers`: `vhost.d/FQDN.YOUR.SERV.ER`
+> * rows of group `location = /hub/login`: `vhost.d/FQDN.YOUR.SERV.ER_local`
+> 
+> link certificates in `/etc/letsencrypt` folder (assuming that only one certificate pair is requested for every CNAME or virtual host):
+>
+>     ln -s live/FQDN.YOUR.SERV.ER/fullchain.pem default.crt
+>     ln -s live/FQDN.YOUR.SERV.ER/privkey.pem default.key
+>
+> continue with the modification of `docker-compose.yaml` below...
 
 Populate `nginx/shibboleth_conf` (it is another story) and edit `shibboleth2.xml`, `attribute-map.xml`, etc.
 
@@ -141,13 +159,13 @@ patch docker-compose.yaml <<EOF
          volumes:
              # add Shibboleth configuration
 -            - path/to/shibboleth:/etc/shibboleth
-+            - /var/lib/docker-jhub/nginx/shibboleth_conf:/etc/shibboleth
++            - /var/lib/docker-nginx/shibboleth_conf:/etc/shibboleth
              # add nginx configuration
 -            - path/to/shibboleth_nginx.conf:/etc/nginx/conf.d/shibboleth_nginx.conf
 -            # below here depends on your project requirements
 -            # if you want to use shibboleth eds
 -            - path/to/embedded_discovery_service:/home/shibboleth/embedded_discovery_service
-+            - /var/lib/docker-jhub/nginx/nginx_shibboleth.conf:/etc/nginx/conf.d/nginx_shibboleth.conf
++            - /var/lib/docker-nginx/nginx_shibboleth.conf:/etc/nginx/conf.d/nginx_shibboleth.conf
              # if you want to use letsencrypt to enable https
              - /etc/letsencrypt:/etc/letsencrypt
              - /etc/ssl:/etc/ssl
@@ -176,12 +194,57 @@ patch docker-compose.yaml <<EOF
 EOF
 ```
 
+> **Advanced setup (contd.):**
+> 
+> Add `VIRTUAL_*` parameters to `jhub` service definition:
+>
+>     environment:
+>       - VIRTUAL_HOST=FQDN.YOUR.SERV.ER
+>       - VIRTUAL_PORT=8000
+>       - VIRTUAL_PROTO=https
+>       - CERT_NAME=default
+>       - DEBUG=true # if something went wrong
+>
+> "Patch" `nginx-shib` service definition:
+>
+> ```
+>           image: gesiscss/nginx-shibboleth:v0.2.2
+> +         container_name: nginx-shib
+> [...]
+> -            - /var/lib/docker-nginx/nginx_shibboleth.conf:/etc/nginx/conf.d/nginx_shibboleth.conf
+> +            - /var/lib/docker-nginx/conf.d:/etc/nginx/conf.d
+>              # if you want to use letsencrypt to enable https
+> -            - /etc/letsencrypt:/etc/letsencrypt
+> +            - /etc/letsencrypt:/etc/nginx/certs:ro
+> ```
+>
+> Add `nginx-gen` service:
+>
+> ```
+>     nginx-gen:
+>       image: jwilder/docker-gen
+>       command: -notify-sighup nginx-shib -watch -wait 5s:30s /etc/docker-gen/templates/nginx.tmpl /etc/nginx/conf.d/default.conf
+>       container_name: nginx-gen
+>       restart: unless-stopped
+>       volumes:
+>         - nginx-conf:/etc/nginx/conf.d # :rw !!!
+>         - nginx-vhost:/etc/nginx/vhost.d
+> #        - /srv/www/nginx-proxy/html:/usr/share/nginx/html
+>         - /etc/letsencrypt:/etc/nginx/certs:ro
+>         - /var/run/docker.sock:/tmp/docker.sock:ro
+>         - /var/lib/docker-nginx/nginx.tmpl:/etc/docker-gen/templates/nginx.tmpl:ro
+>       networks:
+>         - jhub-net
+> ```
+
+
 Start containers:
 ```
 docker-compose up -d
-# or
-#docker-compose up &>>/var/log/jhub-nginx.log &
-#tail -f /var/log/jhub-nginx.log
+docker-compose logs -f --tail 50
+# create /var/log:
+#docker-compose logs -f jhub > /var/log/jhub.log &
+# and create /etc/logrotate.d/jhub.conf ...
 ```
 
 ## Upgrade packages
