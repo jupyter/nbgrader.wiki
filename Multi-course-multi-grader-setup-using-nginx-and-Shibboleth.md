@@ -1,5 +1,9 @@
 # Kick-off
 
+> **Remarks:** Originally, this HowTo describes a composed docker setup of `nginx`, `shibboleth`, and `jupyterhub` (v3.x, with `notebook` v6.x, `nbgrader` v0.6) dated in 2023 Jan or Feb.
+>
+> The comments in such _Remarks_ sections give hints for a new, separated docker setup from `nginx` (with `shibboleth`) and `docker-gen` (which automatically refreshes the configuration of `nginx` and restarts it whenever a new virtual host was started in a docker container).
+
 Sources:
 * [jhub_shibboleth_auth](https://github.com/gesiscss/jhub_shibboleth_auth)
 * [jhub-shibboleth-user-authenticator](https://libraries.io/pypi/jhub-shibboleth-user-authenticator)
@@ -16,6 +20,10 @@ Pre-requisites:
   (`jupyterhub/jupyterhub:3.1.0` image seems to require `docker.io` v20.10.5, which can be found in _bullseye_)
 
 # Setup nginx / shibboleth / JupyterHub
+
+> **Remarks:** `nginx-shibboleth` can be installed separately with [docker-gen](https://github.com/szazs89/docker-gen) (this is an advanced setup for swarms, though the [original](https://github.com/jwilder/docker-gen) can also be used).
+>
+> The updated `jupyterhub` and `nbgrader` setup can be found at the end.
 
 Get docker images:
 ```
@@ -567,3 +575,195 @@ Modify `jupyterhub_config.py`:
     },
 #]
 ```
+
+# Updates (2024-03-09)
+
+## JupyterHub setup
+
+Let us create an updated image for ourselves with `Dockerfile`:
+```
+FROM jupyterhub/jupyterhub:4.0.2
+
+# user dirs and submissions are assumed to be on the mapped volume of /home:
+ARG EXCHANGE=/home/Exchange
+ARG NBGRADER_SRC=/usr/local/lib/python3.10/dist-packages/nbgrader
+ARG NBGRADER_PIP=nbgrader
+ARG JLAB_LTX_PIP="git+https://github.com/jupyterlab/jupyterlab-latex#egg=jupyterlab-latex"
+ARG TIMEZONE=Europe/Budapest
+
+#RUN echo $TIMEZONE > /etc/timezone && apt-get install -y tzdata
+RUN apt-get update && apt-get -y upgrade &&\
+    apt-get -y install mc nano less lynx git patch make recode rsync jq &&\
+    apt-get -y install cmake pkg-install
+
+#RUN python3 -m pip install --upgrade pip
+RUN pip install jhub-shibboleth-user-authenticator \
+    jupyterhub-idle-culler $NBGRADER_PIP
+# default setup is for students, who need only assignment-list module:
+RUN jupyter-labextension disable --level=system nbgrader:course-list;\
+    jupyter-server extension disable --system nbgrader.server_extensions.course_list;\
+    jupyter-labextension disable --level=system nbgrader:formgrader;\
+    jupyter-server extension disable --system nbgrader.server_extensions.formgrader;\
+    jupyter-labextension disable --level=system nbgrader:create-assignment
+RUN mkdir /srv/nbgrader;\
+    if ! [ -e $EXCHANGE ]; then mkdir -m 777 $EXCHANGE; fi;\
+    ln -s $EXCHANGE /srv/nbgrader;\
+    ln -s /srv/jupyterhub /etc/jupyter
+
+# jupyterlab-git 0.44.0 does not work with JupyterLab 4.x:
+RUN pip install --pre "jupyterlab-git==0.50.0a1"
+RUN npm install --global yarn
+RUN curl -sL https://deb.nodesource.com/setup_18.x |bash - ;\
+    apt-get purge -y --auto-remove nodejs && apt-get install -y nodejs
+# jupyterlab-latex 4.0.0:
+RUN pip install $JLAB_LTX_PIP && rm -rf /root/{.npm,.yarn} && ls -lA /root
+
+#RUN pip install jupyter_c_kernel && python3 \
+#    /usr/local/lib/python3*/dist-packages/jupyter_c_kernel/install_c_kernel --user
+#RUN apt-get -y install gcc
+
+# these packages can be installed in the image, though, it increases its size quite much:
+#RUN apt-get -y install scilab aptitude pandoc texlive-xetex texlive-pstricks \
+#       texlive-lang-european texlive-science octave-control octave-image \
+#       octave-ga octave-linear-algebra octave-quaternion octave-specfun \
+#       netpbm poppler-utils python3-csvkit
+RUN pip install scilab_kernel octave-kernel gnuplot_kernel &&\
+    cd /usr/local; mkdir share/jupyter/kernels/gnuplot; \
+    cp -a lib/python3*/dist-packages/gnuplot_kernel/images/logo-* \
+          share/jupyter/kernels/gnuplot/; \
+    cd share/jupyter/kernels; ln octave/images/logo-* octave/;\
+    cat octave/kernel.json |sed -r 's/[oO]ctave/gnuplot/' > gnuplot/kernel.json
+
+RUN pip install matplotlib scipy sympy jupyterlab-rise ipympl
+# if classic RISE would be preferred:
+#RUN pip install nbclassic rise
+```
+Now, run: `docker build -t my_jhub:4.0.2_XXXX .`
+   
+The `docker-compose.yaml` file can be something like this:
+```
+version: '3'
+
+services:
+    jhub:
+        image: my_jhub:4.0.2_XXXX
+        container_name: jhub
+        volumes:
+            - /etc/jupyterhub:/srv/jupyterhub
+# only needed if VIRTUAL_PROTO=https, which also needs 'proxy_pass https:...':
+#            - _letsencrypt_:/etc/letsencrypt
+            - /home/Docker/jhub:/home
+        environment:
+            - VIRTUAL_HOST=jupyterhub.MY-DOMA.IN
+            - VIRTUAL_PORT=8000
+# this requires 'proxy_pass http://jupyterhub.MY-DOMA.IN' in nginx-proxy.conf
+# and no ssl_{cert,key} in jupyterhub_config.py, no letsencrypt in jhub container:
+            - VIRTUAL_PROTO=http
+            - CERT_NAME=default
+            - DEBUG=true
+        expose:
+            - "8000"
+#        restart: unless-stopped
+#???     command: ./00start.sh
+        networks:
+            - nginx
+networks:
+# from nginx / docker-gen !!!
+  nginx:
+    external:
+      name: nginx_default
+```
+Now, it can be started as: `docker-compose start jhub`
+
+## Nbgrader setup
+
+Now, we have:
+```
+pip list |egrep '(^jupyter..b |nbg|noteb)|idle'
+jupyterhub                         4.0.2
+jupyterhub-idle-culler             1.2.1
+jupyterlab                         ==4.0.12
+nbgrader                           0.9.1
+notebook                           ==7.0.8
+notebook_shim                      0.2.4
+```
+> **Note for freezed version:** https://github.com/jupyter/nbgrader/issues/1866
+
+Modify `jupyterhub_config.py` for multi-grader / multiple-class scenario:
+```
+c.JupyterHub.services = [
+    { 'name': 'culler-service',
+      'command': [
+          'jupyterhub-idle-culler', '--timeout=21600', '--url=http://127.0.0.1:8081/hub/api'
+      ],
+      'api_token': 'VERY_SECRET_TOKEN'
+    },
+    { 'name': 'MECH', # for class MECH
+      'url':  'http://127.0.0.1:9999',
+      'command': [ 'jupyterhub-singleuser',
+        '--group=formgrade-MECH', '--debug' ],
+      'user': 'grader-mech',
+      'cwd':  '/home/grader-mech',
+    }
+]
+c.JupyterHub.load_roles = [
+    { # needed for course_list to work, see: https://jupyterhub.readthedocs.io/en/stable/rbac/roles.html
+        'name': 'server', 'scopes': [ 'inherit' ]
+    },
+    {   'name':   'idle-culler-role',
+        'scopes': [
+#            'list:users', 'read:users:activity', # if no admin:users below, see: https://github.com/jupyterhub/jupyterhub-idle-culler
+            'read:servers', 'delete:servers', 'admin:users',
+#            'admin:groups', # if wanted CLI admin through REST API
+        ],
+        'services': [ 'culler-service' ]
+    },
+    # access courses by its tutors only:
+    {   'name':   'role-mech', # must be LOWERCASE!
+        'scopes': [ 'access:services!service=MECH',
+                    # needed to access course_list as NON-ADMIN (see https://github.com/jupyter/nbgrader/issues/1831):
+                    'list:services', 'read:services!service=MECH',
+                    # needed for grader to administrate student (add, remove, list to group)
+                    'read:users', 'groups!group=nbgrader-MECH' ],
+        'groups': [ 'formgrade-MECH' ],
+        'services': [ 'MECH' ] # needed to be able to use formgrader
+    }
+]
+c.JupyterHub.load_groups = {
+# grader groups - add tutors, too, on JupyterHub admin page or via cmdline
+    'formgrade-MECH': { 'users': [ 'grader-mech' ] },
+# student groups - add students on (formgrader/admin?) page (or via cmdline ?)
+    'nbgrader-MECH': { 'users': [] }
+}
+```
+
+Check global `nbgrader_config.py` (see above).
+
+Further setups for the example `grader-mech` user:
+```
+adduser -q --gecos "" --disabled-password grader-mech
+su - grader-mech
+![ -e .jupyter ] && mkdir .jupyter
+![ -d .jupyter ] && echo ".jupyter is not directory" && exit 1
+echo <<EOF >.jupyter/nbgrader_config.py 
+c = get_config()
+c.CourseDirectory.course_id = 'MECH'
+c.CourseDirectory.root = '/home/grader-mech/Course-MECH'
+c.IncludeHeaderFooter.header = "source/header.ipynb"
+EOF
+jupyter-server extension disable --user nbgrader.server_extensions.assignment_list
+jupyter-server extension enable --user nbgrader.server_extensions.formgrader
+jupyter-labextension disable --level=user nbgrader:assignment-list
+jupyter-labextension enable --level=user nbgrader:formgrader
+jupyter-labextension enable --level=user nbgrader:create-assignment
+# or instead of the last 3 command execute the next ones:
+#cp /usr/local/etc/jupyter/labconfing .jupyter/ &&
+#sed -ri '3s/course/assignment/;4,5s/true/false/' .jupyter/labconfig/page_config.json
+```
+Setup for an instructor named `mech-tutor`:
+```
+su - mech-tutor
+jupyter-server extension enable --user nbgrader.server_extensions.course_list
+jupyter-labextension enable --level=user nbgrader:course-list
+```
+(`mech-tutor` is to be added to group `formgrade-MECH` on admin page!)
