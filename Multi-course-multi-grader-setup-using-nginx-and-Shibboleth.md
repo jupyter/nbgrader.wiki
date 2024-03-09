@@ -23,7 +23,7 @@ Pre-requisites:
 
 > **Remarks:** `nginx-shibboleth` can be installed separately with [docker-gen](https://github.com/szazs89/docker-gen) (this is an advanced setup for swarms, though the [original](https://github.com/jwilder/docker-gen) can also be used).
 >
-> The updated `jupyterhub` and `nbgrader` setup can be found at the end.
+> The updated `jupyterhub` and `nbgrader` setup can be found [at the end](https://github.com/jupyter/nbgrader/wiki/Multi-course-multi-grader-setup-using-nginx-and-Shibboleth#updates-2024-03-09).
 
 Get docker images:
 ```
@@ -459,6 +459,7 @@ exit
 
 The `jupyterhub/api_request.py` for user / group management from command line:
 ```
+# this script may require some more detailed use cases...
 import sys
 
 def query( q, m="GET", d="" ):
@@ -488,7 +489,7 @@ if argc == 2: # just listing the users / groups existing in jupyterhub
    q = query( '/'+ug )
    gu= 'groups'
    if ug == gu: gu = 'users'
-   print(q.json())
+   #print(q.json()) # just for testing purpose
    for e in q.json():
        print( "%s: " % e.get('name'), end="" )
        print( e.get(gu) )
@@ -677,7 +678,7 @@ Now, it can be started as: `docker-compose start jhub`
 
 ## Nbgrader setup
 
-Now, we have:
+So, we have:
 ```
 pip list |egrep '(^jupyter..b |nbg|noteb)|idle'
 jupyterhub                         4.0.2
@@ -687,7 +688,7 @@ nbgrader                           0.9.1
 notebook                           ==7.0.8
 notebook_shim                      0.2.4
 ```
-> **Note for freezed version:** https://github.com/jupyter/nbgrader/issues/1866
+> **Note for freezed versions:** https://github.com/jupyter/nbgrader/issues/1866
 
 Modify `jupyterhub_config.py` for multi-grader / multiple-class scenario:
 ```
@@ -756,7 +757,7 @@ jupyter-server extension enable --user nbgrader.server_extensions.formgrader
 jupyter-labextension disable --level=user nbgrader:assignment-list
 jupyter-labextension enable --level=user nbgrader:formgrader
 jupyter-labextension enable --level=user nbgrader:create-assignment
-# or instead of the last 3 command execute the next ones:
+# or instead of the last 3 commands execute the next ones:
 #cp /usr/local/etc/jupyter/labconfing .jupyter/ &&
 #sed -ri '3s/course/assignment/;4,5s/true/false/' .jupyter/labconfig/page_config.json
 ```
